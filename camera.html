@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0e1f47">
+  <title>Kamera Keamanan CBT</title>
+  <style>
+    :root{--navy:#0e1f47;--navy2:#081532;--gold:#c9a24a;--ink:#17213b;--mut:#64708a;--line:#e2e7f0;--green:#15803d;--red:#b42323;--amber:#a85a0a}
+    *{box-sizing:border-box}
+    html,body{margin:0;min-height:100%;font-family:Arial,Helvetica,sans-serif;color:var(--ink);background:#f3f5fa}
+    body{padding:18px;display:flex;justify-content:center;align-items:center}
+    .wrap{width:min(620px,100%);margin:auto}
+    .brand{display:flex;align-items:center;gap:12px;margin:0 0 14px;color:var(--navy)}
+    .logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#e2c476,var(--gold));display:grid;place-items:center;font-weight:900;color:var(--navy);font-size:17px;box-shadow:0 4px 12px #0e1f4722}
+    .brand b{display:block;font-size:15px}.brand small{color:var(--mut);font-size:11px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:20px;padding:24px;box-shadow:0 14px 42px #0e1f4714}
+    .eyebrow{font-size:11px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;color:var(--green);margin-bottom:8px}
+    h1{font-size:23px;line-height:1.25;color:var(--navy);margin:0 0 9px}
+    p{font-size:14px;line-height:1.6;color:#52617d;margin:8px 0 14px}
+    .notice{display:flex;gap:10px;padding:12px;border:1px solid #cfe4d5;background:#f0f8f2;color:#225c35;border-radius:12px;font-size:12px;line-height:1.5;margin:14px 0}
+    .videoBox{position:relative;background:#0a1020;border-radius:15px;overflow:hidden;aspect-ratio:4/3;width:min(100%,440px);margin:16px auto 12px;display:none}
+    video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
+    .videoBadge{position:absolute;left:10px;top:10px;padding:5px 9px;border-radius:99px;background:#071529cc;color:white;font-size:10px;font-weight:700}
+    .status{min-height:42px;text-align:center;font-size:13px;line-height:1.5;color:var(--mut);padding:7px 4px}
+    .status.ok{color:var(--green);font-weight:700}.status.warn{color:var(--amber);font-weight:700}.status.error{color:var(--red);font-weight:700}
+    .actions{display:flex;gap:9px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+    .btn{appearance:none;border:0;border-radius:11px;min-height:46px;padding:12px 19px;font-weight:800;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+    .btn.primary{background:linear-gradient(180deg,#dfbf6d,var(--gold));color:#2b2109;box-shadow:0 4px 11px #9a762833}
+    .btn.secondary{background:#fff;color:var(--navy);border:1px solid var(--line)}
+    .btn:disabled{opacity:.55;cursor:wait}
+    #returnButton{display:none}
+    .small{font-size:11px;color:#73809a;text-align:center;margin:13px 0 0}
+    .errorBox{display:none;padding:12px;border:1px solid #f1caca;border-radius:12px;background:#fff3f3;color:#8d2525;font-size:12px;line-height:1.55;margin-top:12px;white-space:pre-wrap}
+    .footer{color:#8a94a8;text-align:center;font-size:10px;margin:14px 0 0}
+    @media(max-width:520px){body{padding:10px;align-items:flex-start}.card{padding:19px 15px;border-radius:16px;margin-top:8px}h1{font-size:21px}.brand{margin:4px 2px 10px}.btn{width:100%}.actions{display:grid;grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="brand"><div class="logo">DP</div><div><b>SMA Dharma Pancasila Medan</b><small>Jendela Keamanan Ujian CBT</small></div></div>
+    <section class="card">
+      <div class="eyebrow">Pemeriksaan sebelum ujian</div>
+      <h1 id="title">Aktifkan Kamera untuk CBT</h1>
+      <p id="intro">Jendela ini digunakan untuk pemeriksaan wajah selama ujian. Tekan tombol aktifkan kamera, lalu pilih <b>Izinkan</b> pada pop-up resmi browser.</p>
+      <div class="notice"><span>●</span><span>Hanya kamera yang diminta. Mikrofon tidak diakses. Video dianalisis di perangkat dan tidak direkam atau diunggah oleh fitur ini.</span></div>
+      <div class="videoBox" id="videoBox"><video id="cameraVideo" autoplay muted playsinline></video><span class="videoBadge">KAMERA CBT AKTIF</span></div>
+      <div id="status" class="status">Memeriksa hubungan dengan halaman ujian...</div>
+      <div class="actions">
+        <button id="activateButton" class="btn primary" type="button" disabled>Memeriksa halaman ujian...</button>
+        <button id="returnButton" class="btn primary" type="button">Kembali ke Halaman Ujian</button>
+        <button id="cancelButton" class="btn secondary" type="button">Batalkan Persiapan</button>
+      </div>
+      <div id="errorBox" class="errorBox" role="alert"></div>
+      <p class="small">Setelah kalibrasi selesai, kembali ke halaman CBT. Waktu ujian baru berjalan setelah halaman CBT menerima status kamera siap.</p>
+    </section>
+    <div class="footer">Sistem Keamanan CBT · SMA Dharma Pancasila Medan</div>
+  </main>
+<script>
+(function(){
+  'use strict';
+  var params=new URLSearchParams(location.search);
+  var nonce=params.get('nonce')||'';
+  var requestId=params.get('requestId')||'';
+  var returnOrigin=params.get('returnOrigin')||'';
+  var examId=params.get('ujianId')||'';
+  var FACE_VERSION='0.4.1633559619';
+  var video=document.getElementById('cameraVideo');
+  var videoBox=document.getElementById('videoBox');
+  var statusEl=document.getElementById('status');
+  var activateButton=document.getElementById('activateButton');
+  var returnButton=document.getElementById('returnButton');
+  var cancelButton=document.getElementById('cancelButton');
+  var errorBox=document.getElementById('errorBox');
+  var state={stream:null,faceMesh:null,running:false,busy:false,loopTimer:null,heartbeatTimer:null,calibrated:false,enforce:false,samples:[],calibrationAt:0,baseline:0,noFaceAt:0,noFaceSent:false,multiAt:0,multiSent:false,turnAt:0,turnSent:false,neutralAt:0,lastViolationAt:0,lostSent:false,requestId:requestId,examId:examId,attemptToken:''};
+  var appWindow=window.opener;
+  var appOriginIsValid=false;
+  try{
+    var returnUrl=new URL(returnOrigin);
+    var host=returnUrl.hostname.toLowerCase();
+    appOriginIsValid=returnUrl.protocol==='https:'&&(host==='script.google.com'||host==='googleusercontent.com'||host.endsWith('.googleusercontent.com'));
+  }catch(e){appOriginIsValid=false;}
+  function setStatus(message,kind){statusEl.textContent=message;statusEl.className='status '+(kind||'');}
+  function showError(message){errorBox.style.display='block';errorBox.textContent=message;setStatus('Kamera belum siap.', 'error');}
+  function sendToApp(type,extra){
+    if(!appWindow||appWindow.closed||!appOriginIsValid)return false;
+    var payload=Object.assign({source:'CBT_CAMERA_BRIDGE',type:type,nonce:nonce,requestId:state.requestId},extra||{});
+    try{appWindow.postMessage(payload,returnOrigin);return true;}catch(e){return false;}
+  }
+  function isValidRequest(){return nonce.length>=12&&requestId.length>=8&&appOriginIsValid&&!!appWindow&&!appWindow.closed;}
+  function ratioOf(landmarks){
+    if(!landmarks||landmarks.length<264)return null;
+    var a=landmarks[33],b=landmarks[263],n=landmarks[1];
+    var span=Math.abs(Number(b.x)-Number(a.x));
+    if(!isFinite(span)||span<0.035)return null;
+    return (Number(n.x)-(Number(a.x)+Number(b.x))/2)/span;
+  }
+  function reportViolation(reason,type){
+    if(!state.enforce||state.lostSent)return;
+    var now=Date.now();if(now-state.lastViolationAt<1800)return;state.lastViolationAt=now;
+    sendToApp(type||'CAMERA_VIOLATION',{ujianId:state.examId,attemptToken:state.attemptToken,reason:reason});
+  }
+  function sendFailure(message){
+    sendToApp('CAMERA_ERROR',{message:message});
+  }
+  function stopCamera(notify){
+    state.running=false;state.enforce=false;state.busy=false;
+    if(state.loopTimer)clearTimeout(state.loopTimer);if(state.heartbeatTimer)clearInterval(state.heartbeatTimer);
+    state.loopTimer=null;state.heartbeatTimer=null;
+    if(state.faceMesh&&state.faceMesh.close){try{var r=state.faceMesh.close();if(r&&r.catch)r.catch(function(){});}catch(e){}}
+    state.faceMesh=null;
+    if(state.stream&&state.stream.getTracks)state.stream.getTracks().forEach(function(t){try{t.stop();}catch(e){}});
+    state.stream=null;
+    try{video.pause();video.srcObject=null;}catch(e){}
+    if(notify)sendToApp('CAMERA_STOPPED',{ujianId:state.examId,attemptToken:state.attemptToken});
+    state.calibrated=false;state.samples=[];state.attemptToken='';
+    videoBox.style.display='none';
+  }
+  function failStart(message){stopCamera(false);activateButton.disabled=false;activateButton.textContent='Coba Aktifkan Kamera Lagi';returnButton.style.display='none';showError(message);sendFailure(message);}
+  function loadFaceMesh(){
+    return new Promise(function(resolve,reject){
+      if(window.FaceMesh)return resolve();
+      var existing=document.getElementById('faceMeshLibrary');
+      if(existing){existing.addEventListener('load',function(){window.FaceMesh?resolve():reject(new Error('Modul deteksi wajah tidak tersedia.'));},{once:true});existing.addEventListener('error',function(){reject(new Error('Modul deteksi wajah gagal dimuat.'));},{once:true});return;}
+      var script=document.createElement('script');script.id='faceMeshLibrary';script.src='https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@'+FACE_VERSION+'/face_mesh.js';script.crossOrigin='anonymous';
+      script.onload=function(){window.FaceMesh?resolve():reject(new Error('Modul deteksi wajah tidak tersedia.'));};script.onerror=function(){reject(new Error('Tidak dapat memuat modul deteksi wajah. Periksa koneksi internet.'));};document.head.appendChild(script);
+    });
+  }
+  function onResults(results){
+    if(!state.running)return;
+    var now=Date.now();var faces=results&&Array.isArray(results.multiFaceLandmarks)?results.multiFaceLandmarks:[];
+    if(!state.calibrated){
+      if(faces.length===1){var sample=ratioOf(faces[0]);if(sample!==null)state.samples.push(sample);}
+      var elapsed=now-state.calibrationAt;
+      if(elapsed>=3200&&state.samples.length>=8){
+        var vals=state.samples.slice().sort(function(a,b){return a-b;});state.baseline=vals[Math.floor(vals.length/2)];state.calibrated=true;
+        setStatus('Kamera berhasil dikalibrasi. Kembali ke halaman CBT untuk memulai ujian.','ok');
+        returnButton.style.display='inline-flex';activateButton.style.display='none';
+        sendToApp('CAMERA_READY',{ujianId:state.examId});
+        state.heartbeatTimer=setInterval(function(){if(state.running)sendToApp('CAMERA_HEARTBEAT',{ujianId:state.examId,attemptToken:state.attemptToken});},2000);
+      }else if(elapsed>25000){failStart('Kalibrasi belum berhasil dalam 25 detik. Pastikan wajah berada di tengah, menghadap kamera, dan pencahayaan cukup.');}
+      else setStatus('Kalibrasi wajah sedang berlangsung. Pandang lurus ke kamera ('+Math.min(100,Math.round(elapsed/32))+'%).');
+      return;
+    }
+    if(!state.enforce)return;
+    if(faces.length===0){state.noFaceAt=state.noFaceAt||now;setStatus('Wajah belum terlihat. Kembali menghadap kamera.','warn');if(!state.noFaceSent&&now-state.noFaceAt>=10000){state.noFaceSent=true;reportViolation('Wajah tidak terdeteksi kamera selama sekitar 10 detik');}return;}
+    state.noFaceAt=0;state.noFaceSent=false;
+    if(faces.length>1){state.multiAt=state.multiAt||now;setStatus('Terdeteksi lebih dari satu wajah. Pastikan hanya peserta di depan kamera.','warn');if(!state.multiSent&&now-state.multiAt>=3000){state.multiSent=true;reportViolation('Terdeteksi lebih dari satu wajah di area kamera');}return;}
+    state.multiAt=0;state.multiSent=false;
+    var ratio=ratioOf(faces[0]);if(ratio===null){setStatus('Posisi wajah belum terbaca jelas.','warn');return;}
+    var deviation=Math.abs(ratio-state.baseline);
+    if(deviation>=0.20){state.turnAt=state.turnAt||now;state.neutralAt=0;setStatus('Arah kepala menoleh. Kembali menghadap layar.','warn');if(!state.turnSent&&now-state.turnAt>=2200){state.turnSent=true;reportViolation('Arah kepala/wajah menoleh ke samping selama lebih dari 2 detik');}}
+    else if(deviation<=0.12){state.turnAt=0;if(state.turnSent){state.neutralAt=state.neutralAt||now;if(now-state.neutralAt>=1200){state.turnSent=false;state.neutralAt=0;}}else{state.neutralAt=0;setStatus('Pemantauan kamera aktif. Posisi wajah terlihat normal.','ok');}}
+  }
+  function loop(){
+    if(!state.running)return;
+    if(!state.busy&&state.video&&state.video.readyState>=2&&state.faceMesh){
+      state.busy=true;state.faceMesh.send({image:state.video}).then(function(){state.busy=false;},function(){state.busy=false;setStatus('Pembacaan wajah terganggu. Periksa kamera dan koneksi.','warn');});
+    }
+    state.loopTimer=setTimeout(loop,180);
+  }
+  async function activateCamera(){
+    if(!isValidRequest()){showError('Hubungan ke halaman ujian tidak valid. Tutup jendela ini dan mulai kembali dari aplikasi CBT.');return;}
+    errorBox.style.display='none';activateButton.disabled=true;activateButton.textContent='Mengaktifkan Kamera...';setStatus('Meminta izin kamera dari browser...');
+    try{
+      if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Browser tidak mendukung akses kamera. Gunakan Chrome/Edge terbaru di HTTPS.');
+      state.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'},width:{ideal:480},height:{ideal:360},frameRate:{ideal:12,max:18}},audio:false});
+      video.srcObject=state.stream;videoBox.style.display='block';await video.play();state.video=video;
+      setStatus('Kamera aktif. Memuat pendeteksi wajah...');await loadFaceMesh();
+      state.faceMesh=new window.FaceMesh({locateFile:function(file){return 'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@'+FACE_VERSION+'/'+file;}});
+      state.faceMesh.setOptions({maxNumFaces:2,refineLandmarks:true,minDetectionConfidence:0.55,minTrackingConfidence:0.55});state.faceMesh.onResults(onResults);
+      state.running=true;state.enforce=false;state.calibrationAt=Date.now();state.samples=[];state.calibrated=false;
+      var track=state.stream.getVideoTracks()[0];
+      if(track&&track.addEventListener)track.addEventListener('ended',function(){if(!state.running)return;if(state.enforce){state.lostSent=true;sendToApp('CAMERA_LOST',{ujianId:state.examId,attemptToken:state.attemptToken,reason:'Kamera terputus saat ujian berlangsung'});}else failStart('Kamera terputus sebelum ujian dimulai.');});
+      loop();setStatus('Kamera aktif. Sedang mengkalibrasi wajah...');
+    }catch(e){
+      var msg=e&&e.name==='NotAllowedError'?'Izin kamera ditolak atau diblokir. Izinkan kamera untuk alamat GitHub Pages ini melalui ikon pengaturan situs pada browser, lalu muat ulang halaman kamera.':(e&&e.message?e.message:'Kamera tidak dapat diaktifkan.');
+      failStart(msg);
+    }
+  }
+  function handleAppMessage(event){
+    if(!appOriginIsValid||!appWindow||event.source!==appWindow||event.origin!==returnOrigin)return;
+    var d=event.data||{};if(d.source!=='SMA_DHARMA_CBT'||String(d.nonce||'')!==nonce||String(d.requestId||'')!==requestId)return;
+    if(d.type==='CAMERA_ENFORCE'){
+      if(!state.running||!state.calibrated)return;
+      state.examId=String(d.ujianId||state.examId);state.attemptToken=String(d.attemptToken||'');state.enforce=true;
+      sendToApp('CAMERA_ENFORCE_ACK',{ujianId:state.examId,attemptToken:state.attemptToken});setStatus('Pemantauan aktif. Pertahankan posisi wajah menghadap layar.','ok');return;
+    }
+    if(d.type==='CAMERA_STOP'){stopCamera(true);setStatus('Pemantauan kamera dihentikan. Anda dapat menutup jendela ini.');return;}
+  }
+  activateButton.addEventListener('click',activateCamera);
+  returnButton.addEventListener('click',function(){
+    setStatus('Kamera tetap aktif. Kembali ke tab/jendela CBT untuk memulai ujian.','ok');
+    try{if(appWindow&&!appWindow.closed)appWindow.focus();}catch(e){}
+  });
+  cancelButton.addEventListener('click',function(){
+    sendToApp('CAMERA_ERROR',{message:'Persiapan kamera dibatalkan oleh peserta. Ujian belum dimulai.'});stopCamera(false);setStatus('Persiapan dibatalkan. Anda dapat menutup jendela ini.','warn');activateButton.disabled=false;activateButton.textContent='Aktifkan Kamera';
+  });
+  window.addEventListener('message',handleAppMessage,false);
+  window.addEventListener('beforeunload',function(){
+    if(state.enforce&&!state.lostSent)sendToApp('CAMERA_LOST',{ujianId:state.examId,attemptToken:state.attemptToken,reason:'Jendela pemantauan kamera ditutup saat ujian berlangsung'});
+    stopCamera(false);
+  });
+  var openerCheck=setInterval(function(){if(!appWindow||appWindow.closed){clearInterval(openerCheck);stopCamera(false);setStatus('Halaman ujian telah ditutup. Kamera dihentikan.','warn');}},4000);
+
+  if(!isValidRequest()){
+    showError('Jendela ini harus dibuka dari tombol Mulai Ujian pada aplikasi E-Learning sekolah. Tutup halaman ini dan kembali ke CBT.');
+    activateButton.disabled=true;activateButton.textContent='Hubungan CBT tidak ditemukan';cancelButton.style.display='none';
+  }else{
+    activateButton.disabled=false;activateButton.textContent='Aktifkan Kamera';setStatus('Siap. Tekan Aktifkan Kamera, lalu pilih Izinkan pada pop-up browser.','ok');
+  }
+})();
+</script>
+</body>
+</html>
