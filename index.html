@@ -138,6 +138,7 @@
   var appWindow = null;
   var appReady = false;
   var examFullscreenSession = null;
+  var cbtTouchOrigin = null;
   var state = {
     requestId:'', ujianId:'', attemptToken:'', stream:null, faceMesh:null, video:null,
     running:false, busy:false, loopTimer:null, heartbeatTimer:null, frameTimer:null, frameBusy:false, calibrated:false,
@@ -420,6 +421,24 @@
       stopCamera(true);return;
     }
   }
+  // Kurangi gestur navigasi kiri/kanan dan tarikan dari tepi atas saat CBT aktif.
+  // Browser/OS tetap dapat mengambil alih gestur sistem tertentu; halaman web tidak
+  // mempunyai izin untuk menonaktifkan navigasi sistem pada semua perangkat.
+  document.documentElement.style.overscrollBehavior = 'none';
+  document.body.style.overscrollBehavior = 'none';
+  document.addEventListener('touchstart',function(e){
+    if(!(examFullscreenSession || state.enforce) || !e.touches || !e.touches.length)return;
+    var t=e.touches[0];cbtTouchOrigin={x:t.clientX,y:t.clientY,w:window.innerWidth};
+  },{passive:true,capture:true});
+  document.addEventListener('touchmove',function(e){
+    if(!(examFullscreenSession || state.enforce) || !cbtTouchOrigin || !e.touches || !e.touches.length)return;
+    var t=e.touches[0],dx=t.clientX-cbtTouchOrigin.x,dy=t.clientY-cbtTouchOrigin.y;
+    var side=cbtTouchOrigin.x<=26 || cbtTouchOrigin.x>=cbtTouchOrigin.w-26;
+    var horizontal=Math.abs(dx)>24 && Math.abs(dx)>Math.abs(dy)*1.15;
+    var topPull=cbtTouchOrigin.y<=24 && dy>12;
+    if((side&&horizontal)||topPull){if(e.cancelable)e.preventDefault();}
+  },{passive:false,capture:true});
+  document.addEventListener('gesturestart',function(e){if((examFullscreenSession||state.enforce)&&e.cancelable)e.preventDefault();},{passive:false});
   window.addEventListener('message',handleAppMessage,false);
   allowButton.addEventListener('click',activateCamera);
   if(dockToggle)dockToggle.addEventListener('click',function(){dock.classList.toggle('collapsed');dockToggle.textContent=dock.classList.contains('collapsed')?'+':'−';dockToggle.setAttribute('aria-label',dock.classList.contains('collapsed')?'Tampilkan panel kamera':'Minimalkan panel kamera');});
