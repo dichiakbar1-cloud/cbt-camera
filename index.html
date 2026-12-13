@@ -59,7 +59,8 @@
     <div class="permissionCard">
       <div class="camIcon">◎</div>
       <h2 id="permissionTitle">Aktifkan Kamera untuk CBT</h2>
-      <p>Ujian ini mewajibkan pemantauan kamera. Tekan tombol di bawah, lalu pilih <b>Izinkan (Allow)</b> pada permintaan resmi browser. Kamera hanya diproses di perangkat dan tidak direkam.</p>
+      <p id="permissionPrivacyText">Ujian ini mewajibkan pemantauan kamera. Tekan tombol di bawah, lalu pilih <b>Izinkan (Allow)</b> pada permintaan resmi browser.</p>
+      <label id="monitorConsentWrap" style="display:none;gap:9px;align-items:flex-start;text-align:left;padding:10px 12px;margin:0 0 12px;border:1px solid #d8e2f0;border-radius:10px;background:#f6f8fc;font-size:12px;line-height:1.45;color:#263550"><input id="monitorConsent" type="checkbox" style="margin-top:2px"><span>Saya memahami bahwa video kamera tanpa audio akan ditampilkan secara langsung kepada pengawas yang ditugaskan pada ruang ujian saya selama ujian berlangsung. Video tidak disimpan sebagai rekaman oleh aplikasi.</span></label>
       <video id="cameraPreview" autoplay muted playsinline></video>
       <button id="allowCameraBtn" class="btn" type="button">Aktifkan Kamera</button>
       <div id="permissionStatus" aria-live="polite">Izin kamera belum diminta.</div>
@@ -150,7 +151,7 @@
     turnAt:0, turnSent:false, neutralAt:0, turnDurationSec:2, lastViolationAt:0,
     lastFaceAt:0, lostSent:false, lastStatusAt:0, lastStatusText:'', nonce:'', violationCount:0,
     indicators:{face:'Menunggu',head:'Kalibrasi',people:'Menunggu',camera:'Aktif',focus:'Normal',violations:'0'},
-    events:[]
+    events:[], monitorLive:false, preflightMonitorLive:false, supervisorId:'', monitorPc:null, monitorPollTimer:null, monitorPollBusy:false, monitorCandidates:[], monitorOfferBusy:false
   };
 
   function setStatus(msg, isError){
@@ -250,6 +251,66 @@
       sendFullscreenStatus(false,err&&err.message?err.message:'Fullscreen belum dapat dipulihkan.');
     }
   }
+  function closeStudentMonitorPeer(){
+    if(state.monitorPollTimer)clearInterval(state.monitorPollTimer);state.monitorPollTimer=null;state.monitorPollBusy=false;state.monitorOfferBusy=false;
+    if(state.monitorPc){try{state.monitorPc.close();}catch(e){}state.monitorPc=null;}
+    state.monitorCandidates=[];
+  }
+  function sendStudentMonitorSignal(kind,payload){
+    if(!state.monitorLive||!state.supervisorId||!state.ujianId)return;
+    sendToApp('CBT_MONITOR_SIGNAL_SEND',{ujianId:state.ujianId,attemptToken:state.attemptToken,supervisorId:state.supervisorId,kind:kind,payload:payload||{}});
+  }
+  function pollStudentMonitorSignals(){
+    if(!state.monitorLive||state.monitorPollBusy||!state.running||!state.enforce)return;
+    state.monitorPollBusy=true;sendToApp('CBT_MONITOR_SIGNAL_POLL',{ujianId:state.ujianId,attemptToken:state.attemptToken});
+    setTimeout(function(){state.monitorPollBusy=false;},900);
+  }
+  function createStudentMonitorPeer(){
+    if(state.monitorPc&&state.monitorPc.connectionState==='connected')return state.monitorPc;
+    if(state.monitorPc&&state.monitorPc.connectionState==='connecting')return state.monitorPc;
+    if(state.monitorPc){try{state.monitorPc.close();}catch(e){}state.monitorPc=null;}
+    var pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});state.monitorPc=pc;state.monitorCandidates=[];
+    if(state.stream&&state.stream.getTracks)state.stream.getTracks().forEach(function(track){try{pc.addTrack(track,state.stream);}catch(e){}});
+    pc.onicecandidate=function(ev){if(ev.candidate)sendStudentMonitorSignal('candidate',ev.candidate.toJSON?ev.candidate.toJSON():ev.candidate);};
+    pc.onconnectionstatechange=function(){
+      if(pc.connectionState==='connected')statusToApp('Video live terhubung dengan pengawas '+(state.roomName||''),'ok');
+      else if(pc.connectionState==='failed'||pc.connectionState==='disconnected')statusToApp('Koneksi video live dengan pengawas terputus. Sistem mencoba menyambungkan kembali.','warn');
+    };
+    return pc;
+  }
+  function createStudentMonitorOffer(){
+    if(state.monitorOfferBusy)return;
+    if(state.monitorPc&&state.monitorPc.connectionState==='connected')return;
+    if(state.monitorPc&&(state.monitorPc.connectionState==='failed'||state.monitorPc.connectionState==='disconnected'||state.monitorPc.connectionState==='closed')){try{state.monitorPc.close();}catch(e){}state.monitorPc=null;}
+    if(state.monitorPc&&state.monitorPc.signalingState&&state.monitorPc.signalingState!=='stable')return;
+    state.monitorOfferBusy=true;
+    var pc=createStudentMonitorPeer();
+    Promise.resolve().then(function(){return pc.createOffer({offerToReceiveAudio:false,offerToReceiveVideo:false});}).then(function(offer){return pc.setLocalDescription(offer);}).then(function(){sendStudentMonitorSignal('offer',{type:pc.localDescription.type,sdp:pc.localDescription.sdp});}).catch(function(e){statusToApp('Video live belum dapat tersambung: '+(e&&e.message?e.message:'koneksi gagal'),'warn');}).then(function(){state.monitorOfferBusy=false;});
+  }
+  function handleStudentMonitorMessages(messages){
+    (messages||[]).forEach(function(msg){
+      if(msg.kind==='request'){createStudentMonitorOffer();return;}
+      if(msg.kind==='answer'){
+        var pc=createStudentMonitorPeer();
+        Promise.resolve().then(function(){return pc.setRemoteDescription(new RTCSessionDescription(msg.payload));}).then(function(){
+          var q=state.monitorCandidates.slice();state.monitorCandidates=[];
+          return q.reduce(function(p,c){return p.then(function(){return pc.addIceCandidate(new RTCIceCandidate(c)).catch(function(){});});},Promise.resolve());
+        }).catch(function(e){statusToApp('Jawaban koneksi video tidak dapat diproses.','warn');});
+      } else if(msg.kind==='candidate'){
+        var pc2=state.monitorPc;
+        if(pc2&&pc2.remoteDescription)pc2.addIceCandidate(new RTCIceCandidate(msg.payload)).catch(function(){});
+        else state.monitorCandidates.push(msg.payload);
+      }
+    });
+  }
+  function startStudentLiveMonitor(){
+    closeStudentMonitorPeer();
+    if(!state.monitorLive||!state.supervisorId||!state.stream)return;
+    state.monitorPollTimer=setInterval(pollStudentMonitorSignals,1600);
+    pollStudentMonitorSignals();
+    statusToApp('Pemantauan video live untuk pengawas ruang '+(state.roomName||'')+' aktif.','ok');
+  }
+
   function startCameraFrameBridge(){
     if(state.frameTimer) clearInterval(state.frameTimer);
     state.frameTimer=null;state.frameBusy=false;
@@ -321,6 +382,7 @@
   function stopCamera(notify){
     var stopIdentity={requestId:state.requestId,nonce:state.nonce,ujianId:state.ujianId,attemptToken:state.attemptToken};
     state.running=false; state.enforce=false; state.busy=false;
+    closeStudentMonitorPeer();
     if(state.loopTimer) clearTimeout(state.loopTimer);
     if(state.heartbeatTimer) clearInterval(state.heartbeatTimer);
     if(state.frameTimer) clearInterval(state.frameTimer);
@@ -332,7 +394,7 @@
     [cameraPreview,dockVideo].forEach(function(v){try{v.pause();v.srcObject=null;}catch(e){}});
     dock.style.display='none';
     if(notify) sendToApp('CAMERA_STOPPED',stopIdentity);
-    state.requestId='';state.nonce='';state.ujianId='';state.attemptToken='';state.calibrated=false;state.samples=[];state.lostSent=false;state.violationCount=0;
+    state.requestId='';state.nonce='';state.ujianId='';state.attemptToken='';state.calibrated=false;state.samples=[];state.lostSent=false;state.violationCount=0;state.monitorLive=false;state.supervisorId='';state.roomName='';
     state.events=[];
     if(dockMiniEvent){dockMiniEvent.style.display='none';dockMiniEvent.textContent='';}
     state.indicators={face:'Menunggu',head:'Kalibrasi',people:'Menunggu',camera:'Tidak aktif',focus:'Normal',violations:'0'};
@@ -404,6 +466,8 @@
   }
   async function activateCamera(){
     if(!state.requestId){setStatus('Permintaan ujian tidak ditemukan. Muat ulang halaman ujian.',true);return;}
+    var consentBox=document.getElementById('monitorConsent');
+    if(state.preflightMonitorLive&&(!consentBox||!consentBox.checked)){setStatus('Centang persetujuan pemantauan video live sebelum mengaktifkan kamera.',true);return;}
     allowButton.disabled=true;allowButton.textContent='Mengaktifkan Kamera...';setStatus('Meminta izin kamera dari browser...',false);
     try{
       if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Browser ini tidak menyediakan akses kamera. Gunakan Chrome atau Safari terbaru melalui HTTPS.');
@@ -470,6 +534,10 @@
       if(state.running)stopCamera(false);
       state.requestId=String(d.requestId||'');state.nonce=String(d.nonce||'');state.ujianId=String(d.ujianId||'');state.attemptToken='';
       if(state.requestId.length<8||state.nonce.length<12)return;
+      closeStudentMonitorPeer();state.monitorLive=false;state.preflightMonitorLive=!!d.monitorLive;state.supervisorId='';state.roomName='';
+      var consentWrap=document.getElementById('monitorConsentWrap'), consentBox=document.getElementById('monitorConsent'), privacyText=document.getElementById('permissionPrivacyText');
+      if(consentWrap)consentWrap.style.display=state.preflightMonitorLive?'flex':'none';if(consentBox)consentBox.checked=false;
+      if(privacyText)privacyText.textContent=state.preflightMonitorLive?'Ujian ini menggunakan kamera untuk pemeriksaan wajah dan menyiarkan video tanpa audio secara langsung kepada pengawas ruang yang ditugaskan. Video tidak disimpan sebagai rekaman. Tekan Aktifkan Kamera, lalu izinkan akses kamera pada browser.':'Ujian ini menggunakan kamera untuk pemeriksaan wajah di perangkat. Video tidak dialirkan kepada pengawas. Tekan Aktifkan Kamera, lalu izinkan akses kamera pada browser.';
       state.enforce=false;state.calibrated=false;state.samples=[];state.noFaceAt=0;state.noFaceSent=false;state.multiAt=0;state.multiSent=false;state.turnAt=0;state.turnSent=false;state.neutralAt=0;state.turnDurationSec=Math.max(1,Math.min(10,Math.round(Number(d.batasMenolehDetik)||2)));state.lastViolationAt=0;state.lostSent=false;state.lastStatusAt=0;state.lastStatusText='';state.violationCount=0;state.events=[];
       updateIndicators({face:'Menunggu',head:'Kalibrasi',people:'Menunggu',camera:'Siap',focus:'Normal',violations:'0'});renderViolationEvents();
       showPermission();return;
@@ -489,12 +557,18 @@
       } else if(d.reason){addViolationEvent(d.reason,d.time||'');}
       return;
     }
+    if(d.type==='CBT_MONITOR_SIGNAL_DATA'){
+      if(String(d.ujianId||'')!==String(state.ujianId||'')||String(d.attemptToken||'')!==String(state.attemptToken||''))return;
+      handleStudentMonitorMessages(d.messages||[]);return;
+    }
     if(d.type==='CAMERA_ENFORCE'){
       if(!state.running||!state.calibrated)return;
       state.ujianId=String(d.ujianId||'');state.attemptToken=String(d.attemptToken||'');state.enforce=true;
+      state.monitorLive=!!d.monitorLive;state.supervisorId=String(d.supervisorId||'');state.roomName=String(d.roomName||'');
       sendToApp('CAMERA_ENFORCE_ACK',{requestId:state.requestId,nonce:state.nonce,ujianId:state.ujianId,attemptToken:state.attemptToken});
       updateIndicators({camera:'Aktif'});
       startCameraFrameBridge();
+      if(state.monitorLive && state.supervisorId)startStudentLiveMonitor();
       sendToApp('CAMERA_INDICATORS',{requestId:state.requestId,nonce:state.nonce,indicators:state.indicators});
       setStatus('Pemantauan aktif. Pertahankan posisi wajah menghadap layar.',false);return;
     }
