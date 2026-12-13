@@ -137,9 +137,10 @@
   var appOrigin = '';
   var appWindow = null;
   var appReady = false;
+  var examFullscreenSession = null;
   var state = {
     requestId:'', ujianId:'', attemptToken:'', stream:null, faceMesh:null, video:null,
-    running:false, busy:false, loopTimer:null, heartbeatTimer:null, calibrated:false,
+    running:false, busy:false, loopTimer:null, heartbeatTimer:null, frameTimer:null, frameBusy:false, calibrated:false,
     enforce:false, samples:[], calibrationAt:0, baseline:0,
     noFaceAt:0, noFaceSent:false, multiAt:0, multiSent:false,
     turnAt:0, turnSent:false, neutralAt:0, lastViolationAt:0,
@@ -168,6 +169,29 @@
     var msg=Object.assign({source:'CBT_CAMERA_PORTAL',type:type,requestId:state.requestId,nonce:state.nonce},extra||{});
     msg.source='CBT_CAMERA_PORTAL';msg.type=type;
     try{appWindow.postMessage(msg, appOrigin);}catch(e){}
+  }
+  function sendFullscreenStatus(active, error){
+    if(!examFullscreenSession || !appWindow || !appOrigin) return;
+    try{
+      appWindow.postMessage({source:'CBT_CAMERA_PORTAL',type:'EXAM_FULLSCREEN_STATUS',requestId:examFullscreenSession.requestId,nonce:examFullscreenSession.nonce,active:!!active,error:error||''},appOrigin);
+    }catch(e){}
+  }
+  function startCameraFrameBridge(){
+    if(state.frameTimer) clearInterval(state.frameTimer);
+    state.frameTimer=null;state.frameBusy=false;
+    if(!window.createImageBitmap) return;
+    state.frameTimer=setInterval(function(){
+      if(!state.running || !state.enforce || !appWindow || !appOrigin || !state.requestId || state.frameBusy || !dockVideo || dockVideo.readyState<2 || !dockVideo.videoWidth || !dockVideo.videoHeight) return;
+      state.frameBusy=true;
+      var requestId=state.requestId, nonce=state.nonce, ujianId=state.ujianId, attemptToken=state.attemptToken;
+      window.createImageBitmap(dockVideo).then(function(bitmap){
+        if(!bitmap) return;
+        if(!state.running || !state.enforce || requestId!==state.requestId || nonce!==state.nonce || !appWindow || !appOrigin){try{bitmap.close();}catch(e){}return;}
+        try{
+          appWindow.postMessage({source:'CBT_CAMERA_PORTAL',type:'CAMERA_FRAME',requestId:requestId,nonce:nonce,ujianId:ujianId,attemptToken:attemptToken,bitmap:bitmap},appOrigin,[bitmap]);
+        }catch(e){try{bitmap.close();}catch(ignore){}}
+      }).catch(function(){}).then(function(){state.frameBusy=false;});
+    },350);
   }
   function renderViolationEvents(){
     var list=document.getElementById('dockEvents');if(!list)return;
@@ -225,7 +249,8 @@
     state.running=false; state.enforce=false; state.busy=false;
     if(state.loopTimer) clearTimeout(state.loopTimer);
     if(state.heartbeatTimer) clearInterval(state.heartbeatTimer);
-    state.loopTimer=null;state.heartbeatTimer=null;
+    if(state.frameTimer) clearInterval(state.frameTimer);
+    state.loopTimer=null;state.heartbeatTimer=null;state.frameTimer=null;state.frameBusy=false;
     if(state.faceMesh && state.faceMesh.close){try{var r=state.faceMesh.close();if(r&&r.catch)r.catch(function(){});}catch(e){}}
     state.faceMesh=null;
     if(state.stream && state.stream.getTracks) state.stream.getTracks().forEach(function(t){try{t.stop();}catch(e){}});
@@ -335,6 +360,30 @@
       return;
     }
     if(!appWindow || event.source!==appWindow)return;
+    if(d.type==='EXAM_FULLSCREEN_REQUEST'){
+      examFullscreenSession={requestId:String(d.requestId||''),nonce:String(d.nonce||'')};
+      if(!examFullscreenSession.requestId || !examFullscreenSession.nonce){sendFullscreenStatus(false,'Identitas permintaan fullscreen tidak valid.');examFullscreenSession=null;return;}
+      if(document.fullscreenElement){sendFullscreenStatus(true,'');return;}
+      try{
+        var root=document.documentElement;
+        if(root.requestFullscreen){
+          var fsRequest=root.requestFullscreen();
+          if(fsRequest && fsRequest.then) fsRequest.then(function(){sendFullscreenStatus(!!document.fullscreenElement,document.fullscreenElement?'':'Browser menolak permintaan fullscreen.');}).catch(function(err){sendFullscreenStatus(false,err&&err.message?err.message:'Browser menolak permintaan fullscreen.');});
+          else setTimeout(function(){sendFullscreenStatus(!!document.fullscreenElement,document.fullscreenElement?'':'Browser menolak permintaan fullscreen.');},250);
+        }else if(root.webkitRequestFullscreen){
+          root.webkitRequestFullscreen();setTimeout(function(){sendFullscreenStatus(!!(document.fullscreenElement||document.webkitFullscreenElement),'API fullscreen tidak tersedia.');},300);
+        }else sendFullscreenStatus(false,'Browser ini tidak mendukung API fullscreen.');
+      }catch(fsError){sendFullscreenStatus(false,fsError&&fsError.message?fsError.message:'Fullscreen gagal diaktifkan.');}
+      return;
+    }
+    if(d.type==='EXAM_FULLSCREEN_RELEASE'){
+      examFullscreenSession=null;
+      try{
+        if(document.fullscreenElement && document.exitFullscreen){var exitPromise=document.exitFullscreen();if(exitPromise&&exitPromise.catch)exitPromise.catch(function(){});}
+        else if(document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
+      }catch(e){}
+      return;
+    }
     if(d.type==='CAMERA_REQUEST'){
       if(state.running)stopCamera(false);
       state.requestId=String(d.requestId||'');state.nonce=String(d.nonce||'');state.ujianId=String(d.ujianId||'');state.attemptToken='';
@@ -363,6 +412,7 @@
       state.ujianId=String(d.ujianId||'');state.attemptToken=String(d.attemptToken||'');state.enforce=true;
       sendToApp('CAMERA_ENFORCE_ACK',{requestId:state.requestId,nonce:state.nonce,ujianId:state.ujianId,attemptToken:state.attemptToken});
       updateIndicators({camera:'Aktif'});
+      startCameraFrameBridge();
       sendToApp('CAMERA_INDICATORS',{requestId:state.requestId,nonce:state.nonce,indicators:state.indicators});
       setStatus('Pemantauan aktif. Pertahankan posisi wajah menghadap layar.',false);return;
     }
@@ -376,6 +426,12 @@
   cancelButton.addEventListener('click',function(){
     var rid=state.requestId, nn=state.nonce;stopCamera(false);hidePermission();
     sendToApp('CAMERA_ERROR',{requestId:rid,nonce:nn,message:'Persiapan kamera dibatalkan oleh peserta. Ujian belum dimulai.'});
+  });
+  document.addEventListener('fullscreenchange',function(){
+    if(examFullscreenSession) sendFullscreenStatus(!!document.fullscreenElement,document.fullscreenElement?'':'Mode layar penuh telah ditutup.');
+  });
+  document.addEventListener('webkitfullscreenchange',function(){
+    if(examFullscreenSession) sendFullscreenStatus(!!(document.fullscreenElement||document.webkitFullscreenElement),'');
   });
   document.addEventListener('visibilitychange',function(){
     if(document.hidden && state.enforce){reportViolation('Tab/jendela Portal Keamanan disembunyikan saat ujian berlangsung');}
