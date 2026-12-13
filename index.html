@@ -92,7 +92,7 @@
       <details id="dockRules">
         <summary>Indikator yang dipantau</summary>
         <ul>
-          <li>Arah kepala menoleh ke samping lebih dari 2 detik.</li>
+          <li>Arah kepala menoleh ke samping melebihi durasi yang ditetapkan pada pengaturan ujian.</li>
           <li>Wajah tidak terdeteksi sekitar 10 detik.</li>
           <li>Lebih dari satu wajah sekitar 3 detik.</li>
           <li>Kamera terputus atau pemantauan berhenti.</li>
@@ -147,7 +147,7 @@
     running:false, busy:false, loopTimer:null, heartbeatTimer:null, frameTimer:null, frameBusy:false, calibrated:false,
     enforce:false, samples:[], calibrationAt:0, baseline:0,
     noFaceAt:0, noFaceSent:false, multiAt:0, multiSent:false,
-    turnAt:0, turnSent:false, neutralAt:0, lastViolationAt:0,
+    turnAt:0, turnSent:false, neutralAt:0, turnDurationSec:2, lastViolationAt:0,
     lastFaceAt:0, lostSent:false, lastStatusAt:0, lastStatusText:'', nonce:'', violationCount:0,
     indicators:{face:'Menunggu',head:'Kalibrasi',people:'Menunggu',camera:'Aktif',focus:'Normal',violations:'0'},
     events:[]
@@ -391,7 +391,7 @@
     state.multiAt=0;state.multiSent=false;
     var ratio=ratioOf(faces[0]);if(ratio===null){setStatus('Posisi wajah belum terbaca jelas.',true);return;}
     var dev=Math.abs(ratio-state.baseline);
-    if(dev>=0.20){updateIndicators({face:'Terlihat',head:'Menoleh',people:'1 wajah',camera:'Aktif'});state.turnAt=state.turnAt||now;state.neutralAt=0;setStatus('Arah kepala menoleh. Kembali menghadap layar.',true);if(!state.turnSent&&now-state.turnAt>=2200){state.turnSent=true;reportViolation('Arah kepala/wajah menoleh ke samping selama lebih dari 2 detik');}}
+    if(dev>=0.20){var turnLimitMs=Math.max(1000,Math.min(10000,Number(state.turnDurationSec||2)*1000));updateIndicators({face:'Terlihat',head:'Menoleh',people:'1 wajah',camera:'Aktif'});state.turnAt=state.turnAt||now;state.neutralAt=0;setStatus('Arah kepala menoleh. Kembali menghadap layar. Batas deteksi '+state.turnDurationSec+' detik.',true);if(!state.turnSent&&now-state.turnAt>=turnLimitMs){state.turnSent=true;reportViolation('Arah kepala/wajah menoleh ke samping selama lebih dari '+state.turnDurationSec+' detik');}}
     else if(dev<=0.12){updateIndicators({face:'Terlihat',head:'Normal',people:'1 wajah',camera:'Aktif'});state.turnAt=0;if(state.turnSent){state.neutralAt=state.neutralAt||now;if(now-state.neutralAt>=1200){state.turnSent=false;state.neutralAt=0;}}else{state.neutralAt=0;setStatus('Pemantauan kamera aktif. Posisi wajah terlihat normal.',false);}}
   }
   function loop(){
@@ -470,7 +470,7 @@
       if(state.running)stopCamera(false);
       state.requestId=String(d.requestId||'');state.nonce=String(d.nonce||'');state.ujianId=String(d.ujianId||'');state.attemptToken='';
       if(state.requestId.length<8||state.nonce.length<12)return;
-      state.enforce=false;state.calibrated=false;state.samples=[];state.noFaceAt=0;state.noFaceSent=false;state.multiAt=0;state.multiSent=false;state.turnAt=0;state.turnSent=false;state.neutralAt=0;state.lastViolationAt=0;state.lostSent=false;state.lastStatusAt=0;state.lastStatusText='';state.violationCount=0;state.events=[];
+      state.enforce=false;state.calibrated=false;state.samples=[];state.noFaceAt=0;state.noFaceSent=false;state.multiAt=0;state.multiSent=false;state.turnAt=0;state.turnSent=false;state.neutralAt=0;state.turnDurationSec=Math.max(1,Math.min(10,Math.round(Number(d.batasMenolehDetik)||2)));state.lastViolationAt=0;state.lostSent=false;state.lastStatusAt=0;state.lastStatusText='';state.violationCount=0;state.events=[];
       updateIndicators({face:'Menunggu',head:'Kalibrasi',people:'Menunggu',camera:'Siap',focus:'Normal',violations:'0'});renderViolationEvents();
       showPermission();return;
     }
@@ -528,11 +528,16 @@
   document.addEventListener('gesturestart',function(e){if((examFullscreenSession||state.enforce)&&e.cancelable)e.preventDefault();},{passive:false});
   window.addEventListener('keydown',function(e){
     if(!(examFullscreenSession||state.enforce))return;
-    if(e.key==='Escape'||e.keyCode===27){
-      if(e.cancelable)e.preventDefault();e.stopPropagation();
+    var key=String(e.key||'').toLowerCase();
+    var exitShortcut=key==='escape'||e.keyCode===27||key==='f11'||e.keyCode===122||
+      (e.altKey&&(key==='arrowleft'||key==='arrowright'||e.keyCode===37||e.keyCode===39))||
+      ((e.ctrlKey||e.metaKey)&&(key==='w'||key==='shift+w'))||(e.altKey&&key==='f4');
+    if(exitShortcut){
+      if(e.cancelable)e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();
       sendToApp('EXAM_FULLSCREEN_EXIT_ATTEMPT',{requestId:state.requestId,nonce:state.nonce,ujianId:state.ujianId,attemptToken:state.attemptToken});
-      // Coba pulihkan fullscreen langsung dari event keyboard yang masih memiliki user activation.
+      // Browser dapat menolak fullscreen ulang tanpa aktivasi; pemulihan tetap dicoba dari event ini.
       if(examFullscreenSession)attemptPortalFullscreenReentry(true);
+      return false;
     }
   },true);
   window.addEventListener('message',handleAppMessage,false);

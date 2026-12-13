@@ -64,6 +64,7 @@
   var requestId=params.get('requestId')||'';
   var returnOrigin=params.get('returnOrigin')||'';
   var examId=params.get('ujianId')||'';
+  var turnDurationSec=Math.max(1,Math.min(10,Math.round(Number(params.get('batasMenolehDetik'))||2)));
   var FACE_VERSION='0.4.1633559619';
   var video=document.getElementById('cameraVideo');
   var videoBox=document.getElementById('videoBox');
@@ -72,7 +73,7 @@
   var returnButton=document.getElementById('returnButton');
   var cancelButton=document.getElementById('cancelButton');
   var errorBox=document.getElementById('errorBox');
-  var state={stream:null,faceMesh:null,running:false,busy:false,loopTimer:null,heartbeatTimer:null,calibrated:false,enforce:false,samples:[],calibrationAt:0,baseline:0,noFaceAt:0,noFaceSent:false,multiAt:0,multiSent:false,turnAt:0,turnSent:false,neutralAt:0,lastViolationAt:0,lostSent:false,requestId:requestId,examId:examId,attemptToken:''};
+  var state={stream:null,faceMesh:null,running:false,busy:false,loopTimer:null,heartbeatTimer:null,calibrated:false,enforce:false,samples:[],calibrationAt:0,baseline:0,noFaceAt:0,noFaceSent:false,multiAt:0,multiSent:false,turnAt:0,turnSent:false,neutralAt:0,turnDurationSec:turnDurationSec,lastViolationAt:0,lostSent:false,requestId:requestId,examId:examId,attemptToken:''};
   var appWindow=window.opener;
   var appOriginIsValid=false;
   try{
@@ -149,7 +150,7 @@
     state.multiAt=0;state.multiSent=false;
     var ratio=ratioOf(faces[0]);if(ratio===null){setStatus('Posisi wajah belum terbaca jelas.','warn');return;}
     var deviation=Math.abs(ratio-state.baseline);
-    if(deviation>=0.20){state.turnAt=state.turnAt||now;state.neutralAt=0;setStatus('Arah kepala menoleh. Kembali menghadap layar.','warn');if(!state.turnSent&&now-state.turnAt>=2200){state.turnSent=true;reportViolation('Arah kepala/wajah menoleh ke samping selama lebih dari 2 detik');}}
+    if(deviation>=0.20){var turnLimitMs=Math.max(1000,Math.min(10000,Number(state.turnDurationSec||2)*1000));state.turnAt=state.turnAt||now;state.neutralAt=0;setStatus('Arah kepala menoleh. Kembali menghadap layar. Batas deteksi '+state.turnDurationSec+' detik.','warn');if(!state.turnSent&&now-state.turnAt>=turnLimitMs){state.turnSent=true;reportViolation('Arah kepala/wajah menoleh ke samping selama lebih dari '+state.turnDurationSec+' detik');}}
     else if(deviation<=0.12){state.turnAt=0;if(state.turnSent){state.neutralAt=state.neutralAt||now;if(now-state.neutralAt>=1200){state.turnSent=false;state.neutralAt=0;}}else{state.neutralAt=0;setStatus('Pemantauan kamera aktif. Posisi wajah terlihat normal.','ok');}}
   }
   function loop(){
