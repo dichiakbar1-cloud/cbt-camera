@@ -139,6 +139,9 @@
   var appReady = false;
   var examFullscreenSession = null;
   var cbtTouchOrigin = null;
+  var fullscreenRecoveryOverlay = null;
+  var fullscreenReentryPending = false;
+  var fullscreenReentryLastAt = 0;
   var state = {
     requestId:'', ujianId:'', attemptToken:'', stream:null, faceMesh:null, video:null,
     running:false, busy:false, loopTimer:null, heartbeatTimer:null, frameTimer:null, frameBusy:false, calibrated:false,
@@ -176,6 +179,76 @@
     try{
       appWindow.postMessage({source:'CBT_CAMERA_PORTAL',type:'EXAM_FULLSCREEN_STATUS',requestId:examFullscreenSession.requestId,nonce:examFullscreenSession.nonce,active:!!active,error:error||''},appOrigin);
     }catch(e){}
+  }
+
+  function removeFullscreenRecoveryOverlay(){
+    if(fullscreenRecoveryOverlay && fullscreenRecoveryOverlay.parentNode) fullscreenRecoveryOverlay.parentNode.removeChild(fullscreenRecoveryOverlay);
+    fullscreenRecoveryOverlay=null;
+  }
+  function showFullscreenRecoveryOverlay(){
+    if(!examFullscreenSession || fullscreenRecoveryOverlay || document.fullscreenElement || document.webkitFullscreenElement) return;
+    var layer=document.createElement('div');
+    layer.id='cbtFullscreenRecoveryOverlay';
+    layer.setAttribute('role','alert');
+    layer.setAttribute('aria-live','assertive');
+    layer.style.cssText='position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(7,16,35,.97);color:#fff;text-align:center;font-family:Arial,sans-serif;touch-action:manipulation;user-select:none;-webkit-user-select:none;';
+    layer.innerHTML='<div style="max-width:420px;padding:22px;border:1px solid rgba(255,255,255,.2);border-radius:16px;background:#142344;box-shadow:0 18px 50px rgba(0,0,0,.35)"><div style="font-size:30px;margin-bottom:10px">&#128274;</div><b style="display:block;font-size:18px;margin-bottom:8px">Mode layar penuh sedang dipulihkan</b><span style="display:block;font-size:13px;line-height:1.55;color:#dbe7ff">Untuk melanjutkan ujian, ketuk area layar satu kali agar browser mengaktifkan kembali layar penuh. Jawaban Anda tetap tersimpan dan belum dikirim.</span></div>';
+    function onGesture(e){
+      if(!examFullscreenSession) return;
+      if(e && e.cancelable) e.preventDefault();
+      if(e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+      else if(e && e.stopPropagation) e.stopPropagation();
+      // requestFullscreen dipanggil langsung dari gestur pengguna agar memenuhi
+      // aturan transient user activation browser.
+      attemptPortalFullscreenReentry(true);
+    }
+    layer.addEventListener('pointerdown',onGesture,{passive:false});
+    layer.addEventListener('touchstart',onGesture,{passive:false});
+    layer.addEventListener('click',onGesture,{passive:false});
+    fullscreenRecoveryOverlay=layer;
+    document.body.appendChild(layer);
+  }
+  function attemptPortalFullscreenReentry(fromUserGesture){
+    if(!examFullscreenSession) return;
+    if(document.fullscreenElement || document.webkitFullscreenElement){
+      removeFullscreenRecoveryOverlay();
+      sendFullscreenStatus(true,'');
+      return;
+    }
+    var now=Date.now();
+    if(fullscreenReentryPending || (!fromUserGesture && now-fullscreenReentryLastAt<500)) return;
+    fullscreenReentryLastAt=now;
+    fullscreenReentryPending=true;
+    var root=document.documentElement, req=null;
+    try{
+      if(root.requestFullscreen){
+        try{req=root.requestFullscreen({navigationUI:'hide'});}catch(optionError){req=root.requestFullscreen();}
+        Promise.resolve(req).then(function(){
+          fullscreenReentryPending=false;
+          removeFullscreenRecoveryOverlay();
+          sendFullscreenStatus(!!document.fullscreenElement,'');
+        }).catch(function(err){
+          fullscreenReentryPending=false;
+          sendFullscreenStatus(false,err&&err.message?err.message:'Browser meminta aktivasi pengguna untuk mengembalikan fullscreen.');
+          showFullscreenRecoveryOverlay();
+        });
+      }else if(root.webkitRequestFullscreen){
+        root.webkitRequestFullscreen();
+        setTimeout(function(){
+          fullscreenReentryPending=false;
+          var active=!!(document.fullscreenElement||document.webkitFullscreenElement);
+          if(active)removeFullscreenRecoveryOverlay();else showFullscreenRecoveryOverlay();
+          sendFullscreenStatus(active,active?'':'Browser meminta aktivasi pengguna untuk mengembalikan fullscreen.');
+        },250);
+      }else{
+        fullscreenReentryPending=false;showFullscreenRecoveryOverlay();
+        sendFullscreenStatus(false,'Browser tidak mendukung API fullscreen.');
+      }
+    }catch(err){
+      fullscreenReentryPending=false;
+      showFullscreenRecoveryOverlay();
+      sendFullscreenStatus(false,err&&err.message?err.message:'Fullscreen belum dapat dipulihkan.');
+    }
   }
   function startCameraFrameBridge(){
     if(state.frameTimer) clearInterval(state.frameTimer);
@@ -368,7 +441,8 @@
       try{
         var root=document.documentElement;
         if(root.requestFullscreen){
-          var fsRequest=root.requestFullscreen();
+          var fsRequest;
+          try{fsRequest=root.requestFullscreen({navigationUI:'hide'});}catch(optionError){fsRequest=root.requestFullscreen();}
           if(fsRequest && fsRequest.then) fsRequest.then(function(){sendFullscreenStatus(!!document.fullscreenElement,document.fullscreenElement?'':'Browser menolak permintaan fullscreen.');}).catch(function(err){sendFullscreenStatus(false,err&&err.message?err.message:'Browser menolak permintaan fullscreen.');});
           else setTimeout(function(){sendFullscreenStatus(!!document.fullscreenElement,document.fullscreenElement?'':'Browser menolak permintaan fullscreen.');},250);
         }else if(root.webkitRequestFullscreen){
@@ -377,8 +451,15 @@
       }catch(fsError){sendFullscreenStatus(false,fsError&&fsError.message?fsError.message:'Fullscreen gagal diaktifkan.');}
       return;
     }
+    if(d.type==='EXAM_FULLSCREEN_REENTRY_REQUEST'){
+      if(!examFullscreenSession || String(d.requestId||'')!==examFullscreenSession.requestId || String(d.nonce||'')!==examFullscreenSession.nonce)return;
+      attemptPortalFullscreenReentry(false);
+      return;
+    }
     if(d.type==='EXAM_FULLSCREEN_RELEASE'){
       examFullscreenSession=null;
+      fullscreenReentryPending=false;
+      removeFullscreenRecoveryOverlay();
       try{
         if(document.fullscreenElement && document.exitFullscreen){var exitPromise=document.exitFullscreen();if(exitPromise&&exitPromise.catch)exitPromise.catch(function(){});}
         else if(document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
@@ -425,7 +506,13 @@
   // Browser/OS tetap dapat mengambil alih gestur sistem tertentu; halaman web tidak
   // mempunyai izin untuk menonaktifkan navigasi sistem pada semua perangkat.
   document.documentElement.style.overscrollBehavior = 'none';
+  document.documentElement.style.overscrollBehaviorX = 'none';
+  document.documentElement.style.overscrollBehaviorY = 'none';
+  document.documentElement.style.touchAction = 'pan-y';
   document.body.style.overscrollBehavior = 'none';
+  document.body.style.overscrollBehaviorX = 'none';
+  document.body.style.overscrollBehaviorY = 'none';
+  document.body.style.touchAction = 'pan-y';
   document.addEventListener('touchstart',function(e){
     if(!(examFullscreenSession || state.enforce) || !e.touches || !e.touches.length)return;
     var t=e.touches[0];cbtTouchOrigin={x:t.clientX,y:t.clientY,w:window.innerWidth};
@@ -433,10 +520,10 @@
   document.addEventListener('touchmove',function(e){
     if(!(examFullscreenSession || state.enforce) || !cbtTouchOrigin || !e.touches || !e.touches.length)return;
     var t=e.touches[0],dx=t.clientX-cbtTouchOrigin.x,dy=t.clientY-cbtTouchOrigin.y;
-    var side=cbtTouchOrigin.x<=26 || cbtTouchOrigin.x>=cbtTouchOrigin.w-26;
-    var horizontal=Math.abs(dx)>24 && Math.abs(dx)>Math.abs(dy)*1.15;
-    var topPull=cbtTouchOrigin.y<=24 && dy>12;
-    if((side&&horizontal)||topPull){if(e.cancelable)e.preventDefault();}
+    var side=cbtTouchOrigin.x<=48 || cbtTouchOrigin.x>=cbtTouchOrigin.w-48;
+    var horizontal=Math.abs(dx)>8 && Math.abs(dx)>Math.abs(dy)*1.05;
+    var topPull=cbtTouchOrigin.y<=48 && dy>8;
+    if((side&&horizontal)||topPull){if(e.cancelable)e.preventDefault();if(e.stopPropagation)e.stopPropagation();}
   },{passive:false,capture:true});
   document.addEventListener('gesturestart',function(e){if((examFullscreenSession||state.enforce)&&e.cancelable)e.preventDefault();},{passive:false});
   window.addEventListener('keydown',function(e){
@@ -444,6 +531,8 @@
     if(e.key==='Escape'||e.keyCode===27){
       if(e.cancelable)e.preventDefault();e.stopPropagation();
       sendToApp('EXAM_FULLSCREEN_EXIT_ATTEMPT',{requestId:state.requestId,nonce:state.nonce,ujianId:state.ujianId,attemptToken:state.attemptToken});
+      // Coba pulihkan fullscreen langsung dari event keyboard yang masih memiliki user activation.
+      if(examFullscreenSession)attemptPortalFullscreenReentry(true);
     }
   },true);
   window.addEventListener('message',handleAppMessage,false);
@@ -454,10 +543,23 @@
     sendToApp('CAMERA_ERROR',{requestId:rid,nonce:nn,message:'Persiapan kamera dibatalkan oleh peserta. Ujian belum dimulai.'});
   });
   document.addEventListener('fullscreenchange',function(){
-    if(examFullscreenSession) sendFullscreenStatus(!!document.fullscreenElement,document.fullscreenElement?'':'Mode layar penuh telah ditutup.');
+    if(!examFullscreenSession)return;
+    var active=!!(document.fullscreenElement||document.webkitFullscreenElement);
+    sendFullscreenStatus(active,active?'':'Mode layar penuh terdeteksi keluar; sistem mencoba mengaktifkannya kembali.');
+    if(active)removeFullscreenRecoveryOverlay();
+    else attemptPortalFullscreenReentry(false);
   });
   document.addEventListener('webkitfullscreenchange',function(){
-    if(examFullscreenSession) sendFullscreenStatus(!!(document.fullscreenElement||document.webkitFullscreenElement),'');
+    if(!examFullscreenSession)return;
+    var active=!!(document.fullscreenElement||document.webkitFullscreenElement);
+    sendFullscreenStatus(active,active?'':'Mode layar penuh terdeteksi keluar; sistem mencoba mengaktifkannya kembali.');
+    if(active)removeFullscreenRecoveryOverlay();
+    else attemptPortalFullscreenReentry(false);
+  });
+  document.addEventListener('visibilitychange',function(){
+    if(examFullscreenSession && !document.hidden && !document.fullscreenElement && !document.webkitFullscreenElement){
+      attemptPortalFullscreenReentry(false);
+    }
   });
   document.addEventListener('visibilitychange',function(){
     if(document.hidden && state.enforce){reportViolation('Tab/jendela Portal Keamanan disembunyikan saat ujian berlangsung');}
