@@ -97,7 +97,7 @@
           <li>Lebih dari satu wajah sekitar 3 detik.</li>
           <li>Kamera terputus atau pemantauan berhenti.</li>
           <li>Perpindahan tab, fokus jendela, dan perubahan ukuran layar.</li>
-          <li>Keluar dari fullscreen serta shortcut tangkapan layar yang terdeteksi browser.</li>
+          <li>Status layar penuh dan pintasan tangkapan layar yang didukung browser.</li>
         </ul>
         <p>Deteksi otomatis dapat keliru karena pencahayaan, posisi perangkat, atau gerakan wajar. Pengawas perlu meninjau catatan sebelum mengambil keputusan.</p>
       </details>
@@ -545,14 +545,14 @@
   document.addEventListener('fullscreenchange',function(){
     if(!examFullscreenSession)return;
     var active=!!(document.fullscreenElement||document.webkitFullscreenElement);
-    sendFullscreenStatus(active,active?'':'Mode layar penuh terdeteksi keluar; sistem mencoba mengaktifkannya kembali.');
+    sendFullscreenStatus(active,active?'':'Status layar penuh berubah; sistem mencoba memulihkannya kembali.');
     if(active)removeFullscreenRecoveryOverlay();
     else attemptPortalFullscreenReentry(false);
   });
   document.addEventListener('webkitfullscreenchange',function(){
     if(!examFullscreenSession)return;
     var active=!!(document.fullscreenElement||document.webkitFullscreenElement);
-    sendFullscreenStatus(active,active?'':'Mode layar penuh terdeteksi keluar; sistem mencoba mengaktifkannya kembali.');
+    sendFullscreenStatus(active,active?'':'Status layar penuh berubah; sistem mencoba memulihkannya kembali.');
     if(active)removeFullscreenRecoveryOverlay();
     else attemptPortalFullscreenReentry(false);
   });
@@ -564,9 +564,10 @@
   document.addEventListener('visibilitychange',function(){
     if(document.hidden && state.enforce){reportViolation('Tab/jendela Portal Keamanan disembunyikan saat ujian berlangsung');}
   });
-  window.addEventListener('blur',function(){
-    if(state.enforce){reportViolation('Jendela browser kehilangan fokus saat pemantauan CBT aktif');}
-  });
+  // Event window.blur tidak dipakai sebagai pelanggaran: permintaan izin kamera,
+  // perpindahan fokus antara iframe dan panel kamera, serta dialog browser dapat
+  // memicunya walau peserta tetap berada pada halaman ujian. Perpindahan tab yang
+  // benar-benar menyembunyikan portal tetap dicatat oleh visibilitychange di atas.
   window.addEventListener('beforeunload',function(){if(state.running)stopCamera(false);});
 
   function checkConfig(){
